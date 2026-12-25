@@ -26,7 +26,9 @@ Para os mesmos dados de entrada, a busca dá a mesma verossimilhança que o [KBM
 
 ## Instalação
 
-É preciso ter o [Rust](https://rustup.rs) e, para baixar dados, o `curl` (já presente no Linux, no macOS e no Windows 10 ou posterior).
+Os pacotes para Linux e Windows (64 bits) ficam em [Releases](https://github.com/hcristosm/vaquita/releases). Descompacte um deles e rode o `vaquita` por um terminal naquela pasta: `./vaquita --help` no Linux, `.\vaquita --help` no Windows. Os programas não são assinados, então o Windows pode mostrar um aviso na primeira vez. Para baixar dados é preciso o `curl`, já presente no Linux, no macOS e no Windows 10 ou posterior.
+
+Para compilar por conta própria, é preciso ter o [Rust](https://rustup.rs).
 
 ```
 git clone https://github.com/hcristosm/vaquita

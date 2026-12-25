@@ -1,0 +1,78 @@
+# Builds the packages. Run by hand, it only keeps them as artifacts. On a v* tag
+# it also opens a draft release, which a person reviews and publishes.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          # The oldest runner, so that the program also starts on older systems.
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            flags: -C target-feature=+crt-static
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      RUSTFLAGS: ${{ matrix.flags }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable --no-self-update && rustup default stable
+      - name: The tag matches the version
+        if: github.ref_type == 'tag'
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          grep -qx "version = \"$version\"" Cargo.toml
+          grep -qx "version: $version" CITATION.cff
+          grep -q '^date-released: ' CITATION.cff
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+      - name: Package
+        run: |
+          name=vaquita-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)-$TARGET
+          mkdir -p "dist/$name"
+          cargo run --release --locked --example licenses -- "$TARGET" > "dist/$name/THIRD_PARTY_TEXTS.txt"
+          cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "dist/$name/"
+          cp LICENSE README.md README.pt-BR.md REFERENCES.md THIRD_PARTY_LICENSES.md CITATION.cff "dist/$name/"
+          cd dist
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp ../target/release/vaquita.exe "$name/"
+            7z a "$name.zip" "$name"
+          else
+            cp ../target/release/vaquita "$name/"
+            tar -czf "$name.tar.gz" "$name"
+          fi
+          "./$name/vaquita" synth --size 128 --trials 1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+  draft:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - run: |
+          sha256sum vaquita-* > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "VAQUITA ${GITHUB_REF_NAME#v}" --notes "" vaquita-* SHA256SUMS.txt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

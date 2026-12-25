@@ -131,6 +131,7 @@ fn main() {
         Some("view") => fail("this build has no viewer"),
         Some("synth") => synth(args(it)),
         Some("-h" | "--help") => println!("{USAGE}"),
+        Some("-V" | "--version") => println!("vaquita {}", env!("CARGO_PKG_VERSION")),
         _ => fail("expected a command"),
     }
 }

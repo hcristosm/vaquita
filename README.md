@@ -26,7 +26,9 @@ The search gives the same likelihood as [KBMOD](https://github.com/dirac-institu
 
 ## Install
 
-You need [Rust](https://rustup.rs) and, for downloads, `curl` (already present on Linux, macOS and Windows 10 or later).
+Packages for Linux and Windows (64-bit) are in [Releases](https://github.com/hcristosm/vaquita/releases). Unpack one and run `vaquita` from a terminal in that folder: `./vaquita --help` on Linux, `.\vaquita --help` on Windows. The programs are not signed, so Windows may show a warning the first time. Downloading data needs `curl`, already present on Linux, macOS and Windows 10 or later.
+
+To build it yourself, you need [Rust](https://rustup.rs).
 
 ```
 git clone https://github.com/hcristosm/vaquita
