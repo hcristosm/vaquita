@@ -1,0 +1,9 @@
+[package]
+name = "vaquita"
+version = "0.1.0"
+edition = "2024"
+description = "Vendor-Agnostic QUick Image Tracker for Asteroids: shift-and-stack search for faint moving objects"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[dependencies]

@@ -1,0 +1,253 @@
+//! Searches a folder with a sequence of ZTF difference images and their PSFs.
+
+use crate::synth::Rng;
+use crate::{Candidate, Part, Psf, Stack, fits, prep, psi_phi, threads, velocity_grid, wcs::Wcs};
+use std::path::{Path, PathBuf};
+
+const DIFF: &str = "scimrefdiffimg.fits.fz";
+/// Side of the blocks searched one at a time, to bound memory.
+const BLOCK: usize = 1024;
+const RADIUS: f64 = 5.0;
+
+pub struct Options {
+    pub vx: (f64, f64),
+    pub vy: (f64, f64),
+    pub step: f64,
+    pub min_lh: f32,
+    /// x0, y0, x1, y1 in the reference frame.
+    pub area: Option<[usize; 4]>,
+    /// Shuffle the images over the exposure times: no real object adds up, so
+    /// everything found is false. Bright objects still leave some light behind,
+    /// which makes this a pessimistic control.
+    pub null: bool,
+}
+
+pub struct Detection {
+    pub found: Candidate,
+    pub ra: f64,
+    pub dec: f64,
+    /// Sky motion in arcsec/h, the first one times cos(dec).
+    pub rate: (f64, f64),
+    pub mag: f64,
+    pub parts: Vec<Part>,
+}
+
+impl Detection {
+    /// Seen in every third of the sequence, where predicted and equally bright.
+    pub fn consistent(&self) -> bool {
+        self.parts.iter().all(|p| {
+            let noise = p.flux / p.lh;
+            let slack = (3.0 * noise).hypot(0.3 * self.found.flux);
+            p.lh >= 2.5 && p.dx.hypot(p.dy) <= 1.5 && (p.flux - self.found.flux).abs() <= slack
+        })
+    }
+}
+
+struct Exposure {
+    path: PathBuf,
+    psf: Psf,
+    jd: f64,
+    zero_point: f64,
+    wcs: Wcs,
+}
+
+pub struct Sequence {
+    exposures: Vec<Exposure>,
+    reference: usize,
+    pub w: usize,
+    pub h: usize,
+}
+
+/// Runs `f` over the items on all cores, keeping the order.
+fn parallel<T: Sync, R: Send>(
+    items: &[T],
+    f: impl Fn(&T) -> Result<R, String> + Sync,
+) -> Result<Vec<R>, String> {
+    let chunk = items.len().div_ceil(threads()).max(1);
+    std::thread::scope(|s| {
+        let f = &f;
+        let jobs: Vec<_> = items
+            .chunks(chunk)
+            .map(|c| s.spawn(move || c.iter().map(f).collect::<Result<Vec<R>, String>>()))
+            .collect();
+        let mut out = Vec::with_capacity(items.len());
+        for j in jobs {
+            out.extend(j.join().unwrap()?);
+        }
+        Ok(out)
+    })
+}
+
+impl Sequence {
+    pub fn open(dir: &Path) -> Result<Self, String> {
+        let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut paths: Vec<PathBuf> = entries
+            .filter_map(|e| Some(e.ok()?.path()))
+            .filter(|p| p.to_string_lossy().ends_with(DIFF))
+            .collect();
+        paths.sort();
+        if paths.len() < 6 {
+            return Err(format!("{}: {} exposures, need 6", dir.display(), paths.len()));
+        }
+        let loaded = parallel(&paths, |path| {
+            let image = fits::read(path)?;
+            let psf = path.to_string_lossy().replace(DIFF, "diffimgpsf.fits");
+            let e = Exposure {
+                path: path.clone(),
+                psf: Psf::from_image(&fits::read(psf)?)?,
+                jd: image.header.get::<f64>("OBSJD")?
+                    + image.header.get::<f64>("EXPTIME")? / 172_800.0,
+                zero_point: image.header.get("MAGZP")?,
+                wcs: Wcs::new(&image.header)?,
+            };
+            Ok((e, image.w, image.h))
+        })?;
+        let (w, h) = (loaded[0].1, loaded[0].2);
+        if loaded.iter().any(|l| (l.1, l.2) != (w, h)) {
+            return Err("exposures have different sizes".into());
+        }
+        let mut exposures: Vec<Exposure> = loaded.into_iter().map(|l| l.0).collect();
+        exposures.sort_by(|a, b| a.jd.total_cmp(&b.jd));
+        let reference = exposures.len() / 2;
+        Ok(Self { exposures, reference, w, h })
+    }
+
+    fn reference(&self) -> &Exposure {
+        &self.exposures[self.reference]
+    }
+
+    /// Mid-exposure Julian date (UTC) of the reference frame.
+    pub fn epoch(&self) -> f64 {
+        self.reference().jd
+    }
+
+    pub fn len(&self) -> usize {
+        self.exposures.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.exposures.is_empty()
+    }
+
+    fn times(&self) -> Vec<f64> {
+        self.exposures.iter().map(|e| e.jd - self.epoch()).collect()
+    }
+
+    pub fn velocities(&self, o: &Options) -> Vec<(f64, f64)> {
+        let t = self.times();
+        velocity_grid(o.vx, o.vy, t[t.len() - 1] - t[0], o.step)
+    }
+
+    pub fn search(
+        &self,
+        o: &Options,
+        mut progress: impl FnMut(usize, usize),
+    ) -> Result<Vec<Detection>, String> {
+        let grid = self.velocities(o);
+        let [ax, ay, bx, by] = o.area.unwrap_or([0, 0, self.w, self.h]);
+        let (bx, by) = (bx.min(self.w), by.min(self.h));
+        if ax >= bx || ay >= by {
+            return Err("empty search area".into());
+        }
+        let blocks: Vec<[usize; 4]> = (ay..by)
+            .step_by(BLOCK)
+            .flat_map(|y| {
+                (ax..bx)
+                    .step_by(BLOCK)
+                    .map(move |x| [x, y, (x + BLOCK).min(bx), (y + BLOCK).min(by)])
+            })
+            .collect();
+        let mut order: Vec<usize> = (0..self.len()).collect();
+        if o.null {
+            let mut rng = Rng(1);
+            for i in (1..order.len()).rev() {
+                order.swap(i, (rng.uniform() * (i + 1) as f64) as usize);
+            }
+        }
+        let mut out = Vec::new();
+        for (n, b) in blocks.iter().enumerate() {
+            out.extend(self.search_block(o, &grid, &order, *b)?);
+            progress(n + 1, blocks.len());
+        }
+        out.sort_by(|a, b| b.found.lh.total_cmp(&a.found.lh));
+        Ok(out)
+    }
+
+    fn search_block(
+        &self,
+        o: &Options,
+        grid: &[(f64, f64)],
+        order: &[usize],
+        [x0, y0, x1, y1]: [usize; 4],
+    ) -> Result<Vec<Detection>, String> {
+        let t = self.times();
+        let zero = self.reference();
+        // Distortion changes the offset by a small fraction of a pixel in a block.
+        let (cx, cy) = ((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0);
+        let (ra, dec) = zero.wcs.to_sky(cx, cy);
+        let offset: Vec<(f64, f64)> = order
+            .iter()
+            .map(|&i| {
+                let (x, y) = self.exposures[i].wcs.to_pixel(ra, dec);
+                (x - cx, y - cy)
+            })
+            .collect();
+
+        // Room for objects that start in the block to leave it.
+        let max = |v: &mut dyn Iterator<Item = f64>| v.fold(0.0, |m: f64, x| m.max(x.abs()));
+        let speed = max(&mut [o.vx.0, o.vx.1, o.vy.0, o.vy.1].into_iter());
+        let drift = max(&mut offset.iter().flat_map(|o| [o.0, o.1]));
+        let reach = speed * max(&mut t.iter().copied()) + drift;
+        let margin =
+            reach.ceil() as usize + self.exposures.iter().map(|e| e.psf.half).max().unwrap();
+        let (w, h) = (x1 - x0 + 2 * margin, y1 - y0 + 2 * margin);
+
+        let layers = parallel(order, |&i| {
+            let e = &self.exposures[i];
+            let mut f = prep::frame(0.0, fits::read(&e.path)?.data)?;
+            // Same flux scale as the reference frame.
+            let gain = 10f64.powf(-0.4 * (e.zero_point - zero.zero_point)) as f32;
+            let cut = |data: &[f32], k: f32| {
+                let mut c = vec![f32::NAN; w * h];
+                for y in y0.saturating_sub(margin)..(y1 + margin).min(self.h) {
+                    let (a, b) = (x0.saturating_sub(margin), (x1 + margin).min(self.w));
+                    let to = (y + margin - y0) * w + a + margin - x0;
+                    for (c, v) in c[to..].iter_mut().zip(&data[y * self.w + a..y * self.w + b]) {
+                        *c = v * k;
+                    }
+                }
+                c
+            };
+            (f.sci, f.var) = (cut(&f.sci, gain), cut(&f.var, gain * gain));
+            Ok(psi_phi(w, h, &f, &e.psf))
+        })?;
+        let (psi, phi) = layers.into_iter().unzip();
+        let mut stack = Stack { w, h, t, offset, psi, phi };
+        stack.remove_static(self.len() / 3);
+
+        let raw = stack.search(grid, o.min_lh);
+        let kept = stack.declutter(&raw, RADIUS, o.min_lh);
+        let own = |c: &&Candidate| {
+            (margin..margin + x1 - x0).contains(&c.x) && (margin..margin + y1 - y0).contains(&c.y)
+        };
+        Ok(kept
+            .iter()
+            .filter(own)
+            .map(|c| {
+                let found = Candidate { x: c.x + x0 - margin, y: c.y + y0 - margin, ..*c };
+                let (x, y) = (found.x as f64, found.y as f64);
+                let (ra, dec) = zero.wcs.to_sky(x, y);
+                let (ra2, dec2) = zero.wcs.to_sky(x + c.vx / 24.0, y + c.vy / 24.0);
+                let turn = (ra2 - ra + 540.0).rem_euclid(360.0) - 180.0;
+                Detection {
+                    found,
+                    ra,
+                    dec,
+                    rate: (turn * dec.to_radians().cos() * 3600.0, (dec2 - dec) * 3600.0),
+                    mag: zero.zero_point - 2.5 * (c.flux as f64).log10(),
+                    parts: stack.split(c, 3),
+                }
+            })
+            .collect())
+    }
+}
