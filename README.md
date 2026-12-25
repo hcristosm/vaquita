@@ -41,7 +41,7 @@ The program is `target/release/vaquita`. Linux and Windows are tested automatica
 ```
 vaquita synth                                         # self-test on synthetic images
 vaquita fetch 2018-07-13 283 6 1 zr data              # about 1 GB from IRSA
-vaquita search data --min-lh 5.5 --out found.csv      # about 17 min on an 8-thread laptop
+vaquita search data --min-lh 5.5 --out found.csv      # about 11 min on an 8-thread laptop
 vaquita search data --min-lh 5.5 --null 1 --out control.csv
 vaquita match data found.csv control.csv              # compare with SkyBoT
 vaquita view data found.csv                           # look at the candidates

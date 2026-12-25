@@ -26,7 +26,9 @@ fn main() {
     let psf = Psf::from_image(&fits::read(psf).unwrap()).unwrap();
     save(out, "image", [&image.data]);
     save(out, "psf", [&psf.data]);
-    let whole = prep::frame(0.0, image.data).unwrap();
+    let (m, s) = prep::median_sigma(image.data.iter().copied()).unwrap();
+    let sci: Vec<f32> = image.data.iter().map(|v| v - m).collect();
+    let whole = Frame { t: 0.0, offset: (0.0, 0.0), var: vec![s * s; sci.len()], sci };
     println!("noise {:.3}", whole.var[0].sqrt());
 
     // One 1024 px cutout for psi/phi.

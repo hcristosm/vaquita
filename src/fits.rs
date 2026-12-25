@@ -6,6 +6,7 @@
 // ponytail: no GZIP/HCOMPRESS tiles, no 64-bit pixels, reports them as errors;
 // add when a survey we read needs them.
 
+use std::ops::Range;
 use std::path::Path;
 
 type Result<T> = std::result::Result<T, String>;
@@ -37,10 +38,15 @@ pub struct Image {
 }
 
 pub fn read(path: impl AsRef<Path>) -> Result<Image> {
+    read_rows(path, 0..usize::MAX)
+}
+
+/// Only some rows of the image, which becomes that much shorter.
+pub fn read_rows(path: impl AsRef<Path>, rows: Range<usize>) -> Result<Image> {
     let path = path.as_ref();
     std::fs::read(path)
         .map_err(|e| e.to_string())
-        .and_then(|b| decode(&b))
+        .and_then(|b| decode_rows(&b, rows))
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -60,8 +66,16 @@ pub fn read_header(path: impl AsRef<Path>) -> Result<(Header, usize, usize)> {
 }
 
 pub fn decode(file: &[u8]) -> Result<Image> {
+    decode_rows(file, 0..usize::MAX)
+}
+
+fn decode_rows(file: &[u8], rows: Range<usize>) -> Result<Image> {
     let (header, data) = locate(file)?;
-    if header.text("ZIMAGE") == Some("T") { compressed(header, data) } else { plain(header, data) }
+    if header.text("ZIMAGE") == Some("T") {
+        compressed(header, data, rows)
+    } else {
+        plain(header, data, rows)
+    }
 }
 
 /// The first 2-D image: its header and raw data.
@@ -112,8 +126,11 @@ fn parse_header(file: &[u8], start: usize) -> Result<(Header, usize)> {
     Err("header has no END".into())
 }
 
-fn plain(header: Header, data: &[u8]) -> Result<Image> {
-    let (w, h) = (header.get("NAXIS1")?, header.get("NAXIS2")?);
+fn plain(header: Header, data: &[u8], keep: Range<usize>) -> Result<Image> {
+    let (w, h): (usize, usize) = (header.get("NAXIS1")?, header.get("NAXIS2")?);
+    let keep = keep.start.min(h)..keep.end.min(h);
+    let line = w * header.get::<i64>("BITPIX")?.unsigned_abs() as usize / 8;
+    let data = &data[keep.start * line..keep.end * line];
     let (scale, zero) = (header.or("BSCALE", 1.0)?, header.or("BZERO", 0.0)?);
     let blank: Option<i64> = header.text("BLANK").and_then(|v| v.parse().ok());
     let int = |v: i64| {
@@ -128,14 +145,14 @@ fn plain(header: Header, data: &[u8]) -> Result<Image> {
         }
         b => return Err(format!("BITPIX {b} not supported")),
     };
-    Ok(Image { w, h, data, header })
+    Ok(Image { w, h: keep.len(), data, header })
 }
 
 fn be<const N: usize>(data: &[u8]) -> impl Iterator<Item = [u8; N]> {
     data.as_chunks().0.iter().copied()
 }
 
-fn compressed(header: Header, data: &[u8]) -> Result<Image> {
+fn compressed(header: Header, data: &[u8], keep: Range<usize>) -> Result<Image> {
     let kind = header.text("ZCMPTYPE").unwrap_or("");
     if !matches!(kind, "RICE_1" | "RICE_ONE") || header.get::<i64>("ZBITPIX")? != -32 {
         return Err(format!("compression {kind} with this pixel type not supported"));
@@ -183,8 +200,14 @@ fn compressed(header: Header, data: &[u8]) -> Result<Image> {
     };
 
     let random = dither.map(|_| random_table());
-    let mut out = vec![f32::NAN; checked(w, h)?];
+    let keep = keep.start.min(h)..keep.end.min(h);
+    let mut out = vec![f32::NAN; checked(w, keep.len())?];
     for n in 0..rows {
+        let (x0, y0) = (n % w.div_ceil(tw) * tw, n / w.div_ceil(tw) * th);
+        let (x1, y1) = ((x0 + tw).min(w), (y0 + th).min(h));
+        if y1 <= keep.start || y0 >= keep.end {
+            continue;
+        }
         let r = data.get(n * row..(n + 1) * row).ok_or("table is truncated")?;
         let word = |at: usize| -> Result<u64> {
             let b = r.get(at..at + 8).ok_or("table row is too short")?;
@@ -198,8 +221,6 @@ fn compressed(header: Header, data: &[u8]) -> Result<Image> {
         };
         let (scale, zero) = (f64::from_bits(word(cscale)?), f64::from_bits(word(czero)?));
         let bytes = off.checked_add(len).and_then(|e| heap.get(off..e));
-        let (x0, y0) = (n % w.div_ceil(tw) * tw, n / w.div_ceil(tw) * th);
-        let (x1, y1) = ((x0 + tw).min(w), (y0 + th).min(h));
         let pixels = rice(
             bytes.filter(|b| !b.is_empty()).ok_or(format!("tile {n} has no RICE data"))?,
             (x1 - x0) * (y1 - y0),
@@ -209,13 +230,13 @@ fn compressed(header: Header, data: &[u8]) -> Result<Image> {
         for (k, v) in pixels.into_iter().enumerate() {
             // The sequence advances on blank pixels too.
             let d = noise.as_mut().map_or(0.0, |n| n.next() - 0.5);
-            if Some(v) != blank {
-                let (x, y) = (x0 + k % (x1 - x0), y0 + k / (x1 - x0));
-                out[y * w + x] = ((v as f64 - d) * scale + zero) as f32;
+            let (x, y) = (x0 + k % (x1 - x0), y0 + k / (x1 - x0));
+            if Some(v) != blank && keep.contains(&y) {
+                out[(y - keep.start) * w + x] = ((v as f64 - d) * scale + zero) as f32;
             }
         }
     }
-    Ok(Image { w, h, data: out, header })
+    Ok(Image { w, h: keep.len(), data: out, header })
 }
 
 /// Byte offset and type letter of a binary table column.
@@ -284,25 +305,41 @@ struct Bits<'a> {
 }
 
 impl Bits<'_> {
+    /// The next bits, at least 57 of them, zeros past the end.
+    fn peek(&self) -> u64 {
+        let rest = self.bytes.get(self.at / 8..).unwrap_or(&[]);
+        let word = match rest.first_chunk() {
+            Some(w) => *w,
+            None => std::array::from_fn(|i| rest.get(i).copied().unwrap_or(0)),
+        };
+        u64::from_be_bytes(word) << (self.at % 8)
+    }
+
     fn take(&mut self, n: usize) -> Result<u32> {
         if self.at + n > self.bytes.len() * 8 {
             return Err("RICE data is truncated".into());
         }
-        let mut word = [0u8; 8];
-        let from = self.at / 8;
-        let to = (from + 8).min(self.bytes.len());
-        word[..to - from].copy_from_slice(&self.bytes[from..to]);
-        let v = u64::from_be_bytes(word) << (self.at % 8);
+        let v = self.peek();
         self.at += n;
         Ok(if n == 0 { 0 } else { (v >> (64 - n)) as u32 })
     }
 
+    /// Counts zeros up to the next one, which is skipped.
     fn zeros(&mut self) -> Result<u32> {
         let mut n = 0;
-        while self.take(1)? == 0 {
-            n += 1;
+        loop {
+            // Only the first 57 bits are sure to come from the data.
+            let z = self.peek().leading_zeros().min(57);
+            n += z;
+            self.at += z as usize;
+            if z < 57 {
+                self.take(1)?;
+                return Ok(n);
+            }
+            if self.at >= self.bytes.len() * 8 {
+                return Err("RICE data is truncated".into());
+            }
         }
-        Ok(n)
     }
 }
 
@@ -361,6 +398,10 @@ mod tests {
         assert!(i.data[1].is_nan());
         assert_eq!(i.header.text("NAME"), Some("a / b"));
         assert!(decode(&f[..2880]).is_err(), "truncated file must not panic");
+
+        let cards = ["BITPIX  = 8", "NAXIS   = 2", "NAXIS1  = 2", "NAXIS2  = 3", "END"];
+        let i = decode_rows(&file(&cards, &[1, 2, 3, 4, 5, 6]), 1..9).unwrap();
+        assert_eq!((i.h, i.data), (2, vec![3.0, 4.0, 5.0, 6.0]));
     }
 
     #[test]
@@ -370,6 +411,11 @@ mod tests {
         assert_eq!(rice(&bits, 2, 32).unwrap(), [6, 5]);
         assert_eq!(rice(&[0, 0, 0, 9, 0], 3, 32).unwrap(), [9, 9, 9]);
         assert!(rice(&bits, 40, 32).is_err());
+        // Code 1 (no low bits): 100 zeros and a one mean +50.
+        let mut long = [0u8; 18];
+        (long[3], long[4], long[17]) = (5, 0b0000_1000, 0b0100_0000);
+        assert_eq!(rice(&long, 1, 32).unwrap(), [55]);
+        assert!(rice(&long[..17], 1, 32).is_err());
     }
 
     #[test]

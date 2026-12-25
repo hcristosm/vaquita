@@ -41,7 +41,7 @@ O programa fica em `target/release/vaquita`. Linux e Windows são testados autom
 ```
 vaquita synth                                         # autoteste com imagens sintéticas
 vaquita fetch 2018-07-13 283 6 1 zr data              # cerca de 1 GB do IRSA
-vaquita search data --min-lh 5.5 --out found.csv      # cerca de 17 min em um notebook de 8 threads
+vaquita search data --min-lh 5.5 --out found.csv      # cerca de 11 min em um notebook de 8 threads
 vaquita search data --min-lh 5.5 --null 1 --out control.csv
 vaquita match data found.csv control.csv              # compara com o SkyBoT
 vaquita view data found.csv                           # abre os candidatos na janela

@@ -1,6 +1,6 @@
 //! From a difference image to a frame ready for psi/phi.
 
-use crate::{Frame, Stack, threads};
+use crate::{Stack, threads};
 
 /// Median and robust sigma (1.4826 MAD) of the finite values.
 pub fn median_sigma(values: impl Iterator<Item = f32>) -> Option<(f32, f32)> {
@@ -13,16 +13,6 @@ pub fn median_sigma(values: impl Iterator<Item = f32>) -> Option<(f32, f32)> {
     v.iter_mut().for_each(|x| *x = (*x - m).abs());
     let s = 1.4826 * *v.select_nth_unstable_by(mid, f32::total_cmp).1;
     (s > 0.0).then_some((m, s))
-}
-
-/// Subtracts the background and estimates the noise, which ZTF does not provide.
-// ponytail: one value per image. Blocks of 256 px differed by up to 7% in the
-// frame measured; use a coarse map if a field shows stronger gradients.
-pub fn frame(t: f64, mut sci: Vec<f32>) -> Result<Frame, String> {
-    let (m, s) = median_sigma(sci.iter().copied()).ok_or("image has no usable noise estimate")?;
-    sci.iter_mut().for_each(|x| *x -= m);
-    let var = vec![s * s; sci.len()];
-    Ok(Frame { t, offset: (0.0, 0.0), sci, var })
 }
 
 impl Stack {

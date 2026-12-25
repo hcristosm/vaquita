@@ -294,27 +294,30 @@ fn psi_phi(w: usize, h: usize, f: &Frame, psf: &Psf) -> (Vec<f32>, Vec<f32>) {
         (0..w * h).map(|k| if good(k) { f.sci[k] * ivar[k] } else { 0.0 }).collect();
     let (r, side) = (psf.half, 2 * psf.half + 1);
     let (mut psi, mut phi) = (vec![0f32; w * h], vec![0f32; w * h]);
+    // Whole rows at a time, which the compiler turns into vector instructions.
+    // Each pixel still adds its terms in the same order.
     for y in 0..h {
-        for x in 0..w {
-            if ivar[y * w + x] == 0.0 {
-                continue;
-            }
-            let (x0, x1) = (x.saturating_sub(r), (x + r + 1).min(w));
-            let (mut a, mut b) = (0.0, 0.0);
-            for yy in y.saturating_sub(r)..(y + r + 1).min(h) {
-                let p = (yy + r - y) * side + x0 + r - x;
-                let q = yy * w;
-                for ((&p, &d), &v) in psf.data[p..p + x1 - x0]
-                    .iter()
-                    .zip(&weighted[q + x0..q + x1])
-                    .zip(&ivar[q + x0..q + x1])
-                {
-                    a += p * d;
-                    b += p * p * v;
+        let (a, b) = (&mut psi[y * w..][..w], &mut phi[y * w..][..w]);
+        for yy in y.saturating_sub(r)..(y + r + 1).min(h) {
+            let (data, inv) = (&weighted[yy * w..][..w], &ivar[yy * w..][..w]);
+            for (k, &p) in psf.data[(yy + r - y) * side..][..side].iter().enumerate() {
+                // Pixel x takes the data at x + k - r.
+                let (to, from) = (r.saturating_sub(k), k.saturating_sub(r));
+                let n = w.saturating_sub(to.max(from));
+                if n == 0 {
+                    continue;
+                }
+                let sums = a[to..to + n].iter_mut().zip(&mut b[to..to + n]);
+                for ((a, b), (d, v)) in sums.zip(data[from..].iter().zip(&inv[from..])) {
+                    *a += p * d;
+                    *b += p * p * v;
                 }
             }
-            psi[y * w + x] = a;
-            phi[y * w + x] = b;
+        }
+        for ((a, b), v) in a.iter_mut().zip(b).zip(&ivar[y * w..]) {
+            if *v == 0.0 {
+                (*a, *b) = (0.0, 0.0);
+            }
         }
     }
     (psi, phi)

@@ -2,8 +2,11 @@
 
 use crate::known::Track;
 use crate::synth::Rng;
-use crate::{Candidate, Part, Psf, Stack, fits, prep, psi_phi, threads, velocity_grid, wcs::Wcs};
+use crate::{
+    Candidate, Frame, Part, Psf, Stack, fits, prep, psi_phi, threads, velocity_grid, wcs::Wcs,
+};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 const DIFF: &str = "scimrefdiffimg.fits.fz";
 /// Side of the blocks searched one at a time, to bound memory.
@@ -57,6 +60,10 @@ pub(crate) struct Exposure {
     pub(crate) jd: f64,
     zero_point: f64,
     pub(crate) wcs: Wcs,
+    /// Background and noise, measured on the whole image the first time.
+    // ponytail: one value per image. Blocks of 256 px differed by up to 7% in the
+    // frame measured; use a coarse map if a field shows stronger gradients.
+    level: OnceLock<(f32, f32)>,
 }
 
 pub struct Sequence {
@@ -106,6 +113,7 @@ impl Sequence {
                 jd: header.get::<f64>("OBSJD")? + header.get::<f64>("EXPTIME")? / 172_800.0,
                 zero_point: header.get("MAGZP")?,
                 wcs: Wcs::new(&header)?,
+                level: OnceLock::new(),
             };
             Ok((e, w, h))
         })?;
@@ -257,21 +265,30 @@ impl Sequence {
 
         let layers = parallel(order, |&i| {
             let e = &self.exposures[i];
-            let mut f = prep::frame(0.0, fits::read(&e.path)?.data)?;
+            let rows = y0.saturating_sub(margin)..(y1 + margin).min(self.h);
+            let (data, (m, s)) = match e.level.get() {
+                Some(level) => (fits::read_rows(&e.path, rows.clone())?.data, *level),
+                None => {
+                    let mut data = fits::read(&e.path)?.data;
+                    let level = prep::median_sigma(data.iter().copied())
+                        .ok_or("image has no usable noise estimate")?;
+                    data.truncate(rows.end * self.w);
+                    data.drain(..rows.start * self.w);
+                    (data, *e.level.get_or_init(|| level))
+                }
+            };
             // Same flux scale as the reference frame.
             let gain = 10f64.powf(-0.4 * (e.zero_point - zero.zero_point)) as f32;
-            let cut = |data: &[f32], k: f32| {
-                let mut c = vec![f32::NAN; w * h];
-                for y in y0.saturating_sub(margin)..(y1 + margin).min(self.h) {
-                    let (a, b) = (x0.saturating_sub(margin), (x1 + margin).min(self.w));
-                    let to = (y + margin - y0) * w + a + margin - x0;
-                    for (c, v) in c[to..].iter_mut().zip(&data[y * self.w + a..y * self.w + b]) {
-                        *c = v * k;
-                    }
+            let mut sci = vec![f32::NAN; w * h];
+            let (a, b) = (x0.saturating_sub(margin), (x1 + margin).min(self.w));
+            for (y, row) in rows.zip(data.chunks_exact(self.w)) {
+                let to = (y + margin - y0) * w + a + margin - x0;
+                for (c, v) in sci[to..].iter_mut().zip(&row[a..b]) {
+                    *c = (v - m) * gain;
                 }
-                c
-            };
-            (f.sci, f.var) = (cut(&f.sci, gain), cut(&f.var, gain * gain));
+            }
+            let var = vec![s * s * (gain * gain); w * h];
+            let f = Frame { t: 0.0, offset: (0.0, 0.0), sci, var };
             Ok(psi_phi(w, h, &f, &e.psf))
         })?;
         let (psi, phi) = layers.into_iter().unzip();
