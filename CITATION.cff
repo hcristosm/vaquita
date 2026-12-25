@@ -10,6 +10,7 @@ authors:
 version: 0.1.0
 date-released: "2026-12-25"
 license: AGPL-3.0-or-later
+doi: 10.5281/zenodo.25642850
 repository-code: "https://github.com/hcristosm/vaquita"
 keywords:
   - astronomy

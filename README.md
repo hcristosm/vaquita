@@ -72,6 +72,6 @@ vaquita view data found.csv                           # look at the candidates
 
 ## Credits and license
 
-Written by Mateus Hcristos Leptokarydis. Sources are in [REFERENCES.md](REFERENCES.md); to cite VAQUITA, see [CITATION.cff](CITATION.cff).
+Written by Mateus Hcristos Leptokarydis. Sources are in [REFERENCES.md](REFERENCES.md); to cite VAQUITA, use DOI [10.5281/zenodo.25642850](https://doi.org/10.5281/zenodo.25642850), which always leads to the latest version, or the DOI of the version you used, listed there. See also [CITATION.cff](CITATION.cff).
 
 Licensed under the [GNU AGPL v3 or later](LICENSE).

@@ -72,6 +72,6 @@ vaquita view data found.csv                           # abre os candidatos na ja
 
 ## Créditos e licença
 
-Escrito por Mateus Hcristos Leptokarydis. As fontes estão em [REFERENCES.md](REFERENCES.md); para citar o VAQUITA, veja [CITATION.cff](CITATION.cff).
+Escrito por Mateus Hcristos Leptokarydis. As fontes estão em [REFERENCES.md](REFERENCES.md); para citar o VAQUITA, use o DOI [10.5281/zenodo.25642850](https://doi.org/10.5281/zenodo.25642850), que leva sempre à versão mais recente, ou o DOI da versão que você usou, listado lá. Veja também o [CITATION.cff](CITATION.cff).
 
 Licença [GNU AGPL v3 ou posterior](LICENSE).
