@@ -8,6 +8,7 @@ authors:
     given-names: "Mateus Hcristos"
     orcid: "https://orcid.org/0009-0000-5877-5763"
 version: 0.1.0
+date-released: "2026-12-25"
 license: AGPL-3.0-or-later
 repository-code: "https://github.com/hcristosm/vaquita"
 keywords:
