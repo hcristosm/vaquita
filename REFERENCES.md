@@ -13,6 +13,8 @@ What VAQUITA uses today, and where. All code is original; none was copied from t
 | Berthier, J. et al. (2006). *SkyBoT, a new VO service to identify Solar System objects*. ASP Conf. Ser. 351, 367. Bibcode 2006ASPC..351..367B. This research has made use of the SkyBoT VO tool | known asteroids, `src/known.rs` |
 | TPV world coordinate system, [FITS registry](https://fits.gsfc.nasa.gov/registry/tpvwcs/tpv.html) | `src/wcs.rs` |
 | Fliegel, H. F.; Van Flandern, T. C. (1968). *Letters to the editor: a machine algorithm for processing calendar dates*. Commun. ACM 11, 657. DOI [10.1145/364096.364097](https://doi.org/10.1145/364096.364097) | Julian date, `src/fetch.rs` |
+| Hoffleit, D.; Warren, W. H. Jr. (1991). *The Bright Star Catalogue*, 5th revised ed., [CDS V/50](https://cdsarc.cds.unistra.fr/viz-bin/cat/V/50). Stars brighter than V 4, taken from the [JSON version by Bretton Wade](https://github.com/brettonw/YaleBrightStarCatalog) (MIT) | sky map, `src/stars.tsv` |
+| [egui and eframe](https://github.com/emilk/egui) (MIT or Apache-2.0) | dependency, viewer window |
 | [sha2](https://github.com/RustCrypto/hashes) (MIT or Apache-2.0) | dependency, file checksums |
 
 Used only to check results (`tools/compare_kbmod.py`): astropy and [KBMOD](https://github.com/dirac-institute/kbmod) (BSD-2-Clause), commit `127d0abe5e5f2ff116892634f562d221dcd78ce2`.

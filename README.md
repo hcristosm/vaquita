@@ -6,7 +6,7 @@ VAQUITA looks for asteroids too faint to be seen in any single image. It tests m
 
 It reports **candidates for review, never discoveries**, and it does not send anything to the Minor Planet Center.
 
-> Early development. It runs on the CPU and reads ZTF difference images. GPU support and a graphical interface are planned.
+> Early development. It runs on the CPU and reads ZTF difference images. GPU support is planned.
 
 ## Does it work?
 
@@ -44,7 +44,10 @@ vaquita fetch 2018-07-13 283 6 1 zr data              # about 1 GB from IRSA
 vaquita search data --min-lh 5.5 --out found.csv      # about 17 min on an 8-thread laptop
 vaquita search data --min-lh 5.5 --null 1 --out control.csv
 vaquita match data found.csv control.csv              # compare with SkyBoT
+vaquita view data found.csv                           # look at the candidates
 ```
+
+`vaquita view` opens a window with the image, the position in the sky and the candidates with LH of 10 or more. For each one it shows a single exposure next to the growing sum, and the three parts of the sequence. Your verdicts are saved next to the CSV file. If the file does not exist yet, you can run the search in the window and watch it advance. On machines without a screen, build with `--no-default-features`.
 
 `vaquita --help` lists the options. The default velocity range suits main-belt asteroids in that field; other fields need their own `--vx` and `--vy`.
 

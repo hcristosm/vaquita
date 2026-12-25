@@ -1,7 +1,10 @@
+#[cfg(feature = "gui")]
+mod gui;
+
 use std::{process::exit, time::Instant};
 use vaquita::fetch::Quadrant;
-use vaquita::known::{Known, Track, skybot};
-use vaquita::survey::{Options, Sequence};
+use vaquita::known::{Known, MATCH, Track, VAGUE, identify, skybot};
+use vaquita::survey::{Detection, Options, Sequence};
 use vaquita::synth::{Object, Rng, sequence};
 use vaquita::{Candidate, Psf, Stack, velocity_grid};
 
@@ -21,6 +24,10 @@ vaquita fetch NIGHT FIELD CCD QUADRANT BAND DIR
 
 vaquita match DIR CANDIDATES.csv [CONTROL.csv]
                                compare candidates with known asteroids (SkyBoT)
+
+vaquita view DIR CANDIDATES.csv
+                               open the viewer; if the file does not exist yet,
+                               the search can be run there and is saved to it
 
 vaquita synth [options]        search synthetic images and measure how well it works
 
@@ -113,6 +120,15 @@ fn main() {
         Some("search") => search(it),
         Some("fetch") => done(fetch(&it.collect::<Vec<_>>())),
         Some("match") => done(compare(&it.collect::<Vec<_>>())),
+        #[cfg(feature = "gui")]
+        Some("view") => {
+            let [dir, file] = &it.collect::<Vec<_>>()[..] else {
+                fail("view needs a folder and a file")
+            };
+            done(gui::run(dir.into(), file.into()))
+        }
+        #[cfg(not(feature = "gui"))]
+        Some("view") => fail("this build has no viewer"),
         Some("synth") => synth(args(it)),
         Some("-h" | "--help") => println!("{USAGE}"),
         _ => fail("expected a command"),
@@ -121,14 +137,7 @@ fn main() {
 
 fn search(mut it: impl Iterator<Item = String>) {
     let dir = it.next().unwrap_or_else(|| fail("search needs a folder"));
-    let mut o = Options {
-        vx: (600.0, 950.0),
-        vy: (-350.0, 400.0),
-        step: 1.0,
-        min_lh: 6.5,
-        area: None,
-        null: false,
-    };
+    let mut o = Options::default();
     let mut out = None;
     while let Some(k) = it.next() {
         let v = it.next().unwrap_or_else(|| fail(&format!("{k} needs a value")));
@@ -173,16 +182,40 @@ fn fetch(a: &[String]) -> Result<(), String> {
     vaquita::fetch::ztf(&q, dir.as_ref(), |n, of| eprintln!("{n} of {of}"))
 }
 
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 struct Row {
+    x: f64,
+    y: f64,
+    vx: f64,
+    vy: f64,
     track: Track,
     mag: f64,
     lh: f64,
     consistent: bool,
-    at: String,
+    /// LH in each third of the sequence.
+    parts: [f64; 3],
 }
 
-fn rows(path: &str) -> Result<Vec<Row>, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+impl From<&Detection> for Row {
+    fn from(d: &Detection) -> Self {
+        let c = d.found;
+        Self {
+            x: c.x as f64,
+            y: c.y as f64,
+            vx: c.vx,
+            vy: c.vy,
+            track: Track { ra: d.ra, dec: d.dec, rate: d.rate },
+            mag: d.mag,
+            lh: c.lh as f64,
+            consistent: d.consistent(),
+            parts: std::array::from_fn(|i| d.parts[i].lh as f64),
+        }
+    }
+}
+
+fn rows(path: impl AsRef<std::path::Path>) -> Result<Vec<Row>, String> {
+    let path = path.as_ref().display();
+    let text = std::fs::read_to_string(path.to_string()).map_err(|e| format!("{path}: {e}"))?;
     let mut lines = text.lines();
     let head: Vec<&str> = lines.next().unwrap_or("").split(',').collect();
     let mut out = Vec::new();
@@ -194,6 +227,10 @@ fn rows(path: &str) -> Result<Vec<Row>, String> {
         };
         let num = |name: &str| text(name)?.parse::<f64>().map_err(|e| format!("{path}: {e}"));
         out.push(Row {
+            x: num("x")?,
+            y: num("y")?,
+            vx: num("vx")?,
+            vy: num("vy")?,
             track: Track {
                 ra: num("ra")?,
                 dec: num("dec")?,
@@ -202,18 +239,11 @@ fn rows(path: &str) -> Result<Vec<Row>, String> {
             mag: num("mag")?,
             lh: num("lh")?,
             consistent: text("consistent")? == "true",
-            at: format!("({}, {})", text("x")?, text("y")?),
+            parts: [num("lh1")?, num("lh2")?, num("lh3")?],
         });
     }
     Ok(out)
 }
-
-/// A match stays within this many arcsec, plus the ephemeris uncertainty, during
-/// the whole sequence.
-const MATCH: f64 = 3.0;
-/// Known objects with a worse ephemeris (arcsec) would match almost anything;
-/// they are only suggested, when the motion agrees too.
-const VAGUE: f64 = 10.0;
 
 fn compare(a: &[String]) -> Result<(), String> {
     let (dir, file, control) = match a {
@@ -264,11 +294,11 @@ fn compare(a: &[String]) -> Result<(), String> {
     }
 
     let good: Vec<&Row> = found.iter().filter(|r| r.consistent).collect();
-    let named = |r: &Row| all.iter().any(|k| k.error <= VAGUE && score(r, k) <= MATCH + k.error);
+    let named = |r: &Row| identify(&r.track, &all, half).0.is_some();
     let unknown: Vec<&&Row> = good.iter().filter(|r| !named(r)).collect();
     // Shuffling leaves light of bright objects along their own tracks.
     let bright: Vec<&&Row> = good.iter().filter(|r| r.lh >= 50.0).collect();
-    let control = control.map(|c| rows(c)).transpose()?;
+    let control = control.map(rows).transpose()?;
     let false_: Option<Vec<&Row>> = control.as_ref().map(|c| {
         let clean = |r: &&Row| bright.iter().all(|b| b.track.passes(&r.track, half) > 10.0);
         c.iter().filter(|r| r.consistent).filter(clean).collect()
@@ -282,15 +312,11 @@ fn compare(a: &[String]) -> Result<(), String> {
     }
     println!("\nnot identified, best first:");
     for r in unknown.iter().take(30) {
-        let maybe = all.iter().filter(|k| {
-            let (a, b) = (r.track.rate, k.track.rate);
-            k.error > VAGUE && score(r, k) <= k.error && (a.0 - b.0).hypot(a.1 - b.1) < 1.5
-        });
-        let maybe: Vec<&str> = maybe.map(|k| k.name.as_str()).collect();
+        let maybe = identify(&r.track, &all, half).1;
         let t = r.track;
         println!(
             "{:<13} RA {:.5} Dec {:.5}  {:+.2} {:+.2} arcsec/h  mag {:.2}  LH {:.1}  {}",
-            r.at,
+            format!("({}, {})", r.x, r.y),
             t.ra,
             t.dec,
             t.rate.0,
@@ -303,16 +329,10 @@ fn compare(a: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn report(dir: &std::path::Path, o: &Options, out: Option<&str>) -> Result<(), String> {
-    let start = Instant::now();
-    let seq = Sequence::open(dir)?;
-    let (n, v) = (seq.len(), seq.velocities(o).len());
-    eprintln!("{n} exposures, {v} velocities, reference epoch JD {:.6}", seq.epoch());
-    let found = seq
-        .search(o, |a, b| eprintln!("block {a} of {b}, {:.0} s", start.elapsed().as_secs_f64()))?;
+fn csv(found: &[Detection]) -> String {
     let mut csv = String::from("x,y,vx,vy,ra,dec,rate_ra,rate_dec,mag,lh,consistent");
     (1..=3).for_each(|i| csv += &format!(",t{i},dx{i},dy{i},lh{i},flux{i}"));
-    for d in &found {
+    for d in found {
         let c = d.found;
         csv += &format!(
             "\n{},{},{:.1},{:.1},{:.6},{:.6},{:.2},{:.2},{:.2},{:.2},{}",
@@ -332,10 +352,20 @@ fn report(dir: &std::path::Path, o: &Options, out: Option<&str>) -> Result<(), S
             csv += &format!(",{:.5},{:.2},{:.2},{:.2},{:.1}", p.t, p.dx, p.dy, p.lh, p.flux);
         }
     }
-    csv.push('\n');
+    csv + "\n"
+}
+
+fn report(dir: &std::path::Path, o: &Options, out: Option<&str>) -> Result<(), String> {
+    let start = Instant::now();
+    let seq = Sequence::open(dir)?;
+    let (n, v) = (seq.len(), seq.velocities(o).len());
+    eprintln!("{n} exposures, {v} velocities, reference epoch JD {:.6}", seq.epoch());
+    let found = seq.search(o, |a, b, _| {
+        eprintln!("block {a} of {}, {:.0} s", b.len(), start.elapsed().as_secs_f64())
+    })?;
     match out {
-        Some(path) => std::fs::write(path, csv).map_err(|e| format!("{path}: {e}"))?,
-        None => print!("{csv}"),
+        Some(path) => std::fs::write(path, csv(&found)).map_err(|e| format!("{path}: {e}"))?,
+        None => print!("{}", csv(&found)),
     }
     let good = found.iter().filter(|d| d.consistent()).count();
     eprintln!("{} candidates, {good} consistent in the three parts", found.len());

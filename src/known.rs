@@ -47,6 +47,23 @@ pub struct Known {
     pub error: f64,
 }
 
+/// A match stays within this many arcsec, plus the ephemeris uncertainty, during
+/// the whole sequence.
+pub const MATCH: f64 = 3.0;
+/// Known objects with a worse ephemeris (arcsec) would match almost anything;
+/// they are only suggested, when the motion agrees too.
+pub const VAGUE: f64 = 10.0;
+
+/// The known object on this track, if any, and those with a poor ephemeris that
+/// could be it. `half` is half the length of the sequence, hours.
+pub fn identify<'a>(t: &Track, all: &'a [Known], half: f64) -> (Option<&'a Known>, Vec<&'a str>) {
+    let off = |k: &Known| t.separation(&k.track, half);
+    let sure = all.iter().filter(|k| k.error <= VAGUE && off(k) <= MATCH + k.error);
+    let alike = |k: &Known| (t.rate.0 - k.track.rate.0).hypot(t.rate.1 - k.track.rate.1) < 1.5;
+    let maybe = all.iter().filter(|k| k.error > VAGUE && off(k) <= k.error && alike(k));
+    (sure.min_by(|a, b| off(a).total_cmp(&off(b))), maybe.map(|k| k.name.as_str()).collect())
+}
+
 /// Everything within a `side` degree box, seen from Palomar. The answer is kept
 /// in `cache`, so it is asked only once.
 pub fn skybot(ra: f64, dec: f64, jd: f64, side: f64, cache: &Path) -> Result<Vec<Known>, String> {

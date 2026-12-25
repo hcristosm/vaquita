@@ -11,6 +11,7 @@ pub mod known;
 pub mod prep;
 pub mod survey;
 pub mod synth;
+pub mod view;
 pub mod wcs;
 
 use std::thread;

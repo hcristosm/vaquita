@@ -90,6 +90,13 @@ fn poly(p: &[f64; 17], x: f64, y: f64) -> f64 {
         + p[16] * y.powi(4)
 }
 
+/// Angle between two (ra, dec) positions, all in degrees.
+pub fn separation(a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (d1, d2, r) = (a.1.to_radians(), b.1.to_radians(), (b.0 - a.0).to_radians());
+    let h = ((d2 - d1) / 2.0).sin().powi(2) + d1.cos() * d2.cos() * (r / 2.0).sin().powi(2);
+    2.0 * h.sqrt().min(1.0).asin().to_degrees()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

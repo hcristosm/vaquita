@@ -44,7 +44,28 @@ pub fn read(path: impl AsRef<Path>) -> Result<Image> {
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Header and size of the image, without decoding the pixels.
+pub fn read_header(path: impl AsRef<Path>) -> Result<(Header, usize, usize)> {
+    let path = path.as_ref();
+    let size = |file: Vec<u8>| {
+        let (header, _) = locate(&file)?;
+        let z = if header.text("ZIMAGE") == Some("T") { "Z" } else { "" };
+        let (w, h) = (header.get(&format!("{z}NAXIS1"))?, header.get(&format!("{z}NAXIS2"))?);
+        Ok((header, w, h))
+    };
+    std::fs::read(path)
+        .map_err(|e| e.to_string())
+        .and_then(size)
+        .map_err(|e: String| format!("{}: {e}", path.display()))
+}
+
 pub fn decode(file: &[u8]) -> Result<Image> {
+    let (header, data) = locate(file)?;
+    if header.text("ZIMAGE") == Some("T") { compressed(header, data) } else { plain(header, data) }
+}
+
+/// The first 2-D image: its header and raw data.
+fn locate(file: &[u8]) -> Result<(Header, &[u8])> {
     let mut at = 0;
     while at < file.len() {
         let (header, start) = parse_header(file, at)?;
@@ -57,12 +78,10 @@ pub fn decode(file: &[u8]) -> Result<Image> {
         let size = checked(size.checked_add(heap).ok_or("size overflow")?, bytes)?;
         let end = start.checked_add(size).ok_or("size overflow")?;
         let data = file.get(start..end).ok_or("file is truncated")?;
-        if header.text("ZIMAGE") == Some("T") {
-            return compressed(header, data);
-        }
         let image = matches!(header.text("XTENSION"), None | Some("IMAGE"));
-        if image && header.get::<usize>("NAXIS")? == 2 {
-            return plain(header, data);
+        let flat = image && header.get::<usize>("NAXIS")? == 2;
+        if flat || header.text("ZIMAGE") == Some("T") {
+            return Ok((header, data));
         }
         at = end.div_ceil(2880) * 2880;
     }

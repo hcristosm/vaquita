@@ -23,6 +23,13 @@ pub struct Options {
     pub null: bool,
 }
 
+impl Default for Options {
+    fn default() -> Self {
+        let (vx, vy) = ((600.0, 950.0), (-350.0, 400.0));
+        Self { vx, vy, step: 1.0, min_lh: 6.5, area: None, null: false }
+    }
+}
+
 pub struct Detection {
     pub found: Candidate,
     pub ra: f64,
@@ -44,23 +51,23 @@ impl Detection {
     }
 }
 
-struct Exposure {
-    path: PathBuf,
+pub(crate) struct Exposure {
+    pub(crate) path: PathBuf,
     psf: Psf,
-    jd: f64,
+    pub(crate) jd: f64,
     zero_point: f64,
-    wcs: Wcs,
+    pub(crate) wcs: Wcs,
 }
 
 pub struct Sequence {
-    exposures: Vec<Exposure>,
+    pub(crate) exposures: Vec<Exposure>,
     reference: usize,
     pub w: usize,
     pub h: usize,
 }
 
 /// Runs `f` over the items on all cores, keeping the order.
-fn parallel<T: Sync, R: Send>(
+pub(crate) fn parallel<T: Sync, R: Send>(
     items: &[T],
     f: impl Fn(&T) -> Result<R, String> + Sync,
 ) -> Result<Vec<R>, String> {
@@ -91,17 +98,16 @@ impl Sequence {
             return Err(format!("{}: {} exposures, need 6", dir.display(), paths.len()));
         }
         let loaded = parallel(&paths, |path| {
-            let image = fits::read(path)?;
+            let (header, w, h) = fits::read_header(path)?;
             let psf = path.to_string_lossy().replace(DIFF, "diffimgpsf.fits");
             let e = Exposure {
                 path: path.clone(),
                 psf: Psf::from_image(&fits::read(psf)?)?,
-                jd: image.header.get::<f64>("OBSJD")?
-                    + image.header.get::<f64>("EXPTIME")? / 172_800.0,
-                zero_point: image.header.get("MAGZP")?,
-                wcs: Wcs::new(&image.header)?,
+                jd: header.get::<f64>("OBSJD")? + header.get::<f64>("EXPTIME")? / 172_800.0,
+                zero_point: header.get("MAGZP")?,
+                wcs: Wcs::new(&header)?,
             };
-            Ok((e, image.w, image.h))
+            Ok((e, w, h))
         })?;
         let (w, h) = (loaded[0].1, loaded[0].2);
         if loaded.iter().any(|l| (l.1, l.2) != (w, h)) {
@@ -113,7 +119,7 @@ impl Sequence {
         Ok(Self { exposures, reference, w, h })
     }
 
-    fn reference(&self) -> &Exposure {
+    pub(crate) fn reference(&self) -> &Exposure {
         &self.exposures[self.reference]
     }
 
@@ -139,6 +145,12 @@ impl Sequence {
     /// Sky position of the centre of the reference frame.
     pub fn centre(&self) -> (f64, f64) {
         self.reference().wcs.to_sky(self.w as f64 / 2.0, self.h as f64 / 2.0)
+    }
+
+    /// Sky positions of the corners of the reference frame, in order around it.
+    pub fn corners(&self) -> [(f64, f64); 4] {
+        let (w, h) = (self.w as f64, self.h as f64);
+        [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)].map(|(x, y)| self.reference().wcs.to_sky(x, y))
     }
 
     /// For each track that starts inside the reference frame, the share of its
@@ -175,10 +187,12 @@ impl Sequence {
         velocity_grid(o.vx, o.vy, t[t.len() - 1] - t[0], o.step)
     }
 
+    /// Calls `progress` before the first block and after each one, with the
+    /// blocks done, all of them (x0, y0, x1, y1) and what the last one found.
     pub fn search(
         &self,
         o: &Options,
-        mut progress: impl FnMut(usize, usize),
+        mut progress: impl FnMut(usize, &[[usize; 4]], &[Detection]),
     ) -> Result<Vec<Detection>, String> {
         let grid = self.velocities(o);
         let [ax, ay, bx, by] = o.area.unwrap_or([0, 0, self.w, self.h]);
@@ -201,10 +215,12 @@ impl Sequence {
                 order.swap(i, (rng.uniform() * (i + 1) as f64) as usize);
             }
         }
+        progress(0, &blocks, &[]);
         let mut out = Vec::new();
         for (n, b) in blocks.iter().enumerate() {
-            out.extend(self.search_block(o, &grid, &order, *b)?);
-            progress(n + 1, blocks.len());
+            let new = self.search_block(o, &grid, &order, *b)?;
+            progress(n + 1, &blocks, &new);
+            out.extend(new);
         }
         out.sort_by(|a, b| b.found.lh.total_cmp(&a.found.lh));
         Ok(out)
