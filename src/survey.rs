@@ -24,12 +24,14 @@ pub struct Options {
     /// everything found is false. Bright objects still leave some light behind,
     /// which makes this a pessimistic control.
     pub null: bool,
+    /// Use the GPU if there is one; the CPU gives the same result.
+    pub gpu: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
         let (vx, vy) = ((600.0, 950.0), (-350.0, 400.0));
-        Self { vx, vy, step: 1.0, min_lh: 6.5, area: None, null: false }
+        Self { vx, vy, step: 1.0, min_lh: 6.5, area: None, null: false, gpu: true }
     }
 }
 
@@ -223,10 +225,33 @@ impl Sequence {
                 order.swap(i, (rng.uniform() * (i + 1) as f64) as usize);
             }
         }
+        #[cfg(feature = "gpu")]
+        let mut gpu = match o.gpu.then(crate::gpu::Gpu::new) {
+            Some(Ok(g)) => {
+                eprintln!("searching on the GPU: {}", g.name);
+                Some(g)
+            }
+            Some(Err(e)) => {
+                eprintln!("searching on the CPU: {e}");
+                None
+            }
+            None => None,
+        };
+        let mut best = |s: &Stack| {
+            #[cfg(feature = "gpu")]
+            if let Some(g) = &gpu {
+                match g.search(s, &grid, o.min_lh) {
+                    Ok(found) => return found,
+                    Err(e) => eprintln!("GPU failed, going on with the CPU: {e}"),
+                }
+                gpu = None;
+            }
+            s.search(&grid, o.min_lh)
+        };
         progress(0, &blocks, &[]);
         let mut out = Vec::new();
         for (n, b) in blocks.iter().enumerate() {
-            let new = self.search_block(o, &grid, &order, *b)?;
+            let new = self.search_block(o, &mut best, &order, *b)?;
             progress(n + 1, &blocks, &new);
             out.extend(new);
         }
@@ -237,7 +262,7 @@ impl Sequence {
     fn search_block(
         &self,
         o: &Options,
-        grid: &[(f64, f64)],
+        search: &mut dyn FnMut(&Stack) -> Vec<Candidate>,
         order: &[usize],
         [x0, y0, x1, y1]: [usize; 4],
     ) -> Result<Vec<Detection>, String> {
@@ -295,7 +320,7 @@ impl Sequence {
         let mut stack = Stack { w, h, t, offset, psi, phi };
         stack.remove_static(self.len() / 3);
 
-        let raw = stack.search(grid, o.min_lh);
+        let raw = search(&stack);
         let kept = stack.declutter(&raw, RADIUS, o.min_lh);
         let own = |c: &&Candidate| {
             (margin..margin + x1 - x0).contains(&c.x) && (margin..margin + y1 - y0).contains(&c.y)

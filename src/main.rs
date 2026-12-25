@@ -17,6 +17,7 @@ vaquita search DIR [options]   search a sequence of ZTF difference images
   --min-lh L    detection threshold       (6.5)
   --area X0,Y0,X1,Y1   part of the image  (all)
   --out FILE    save candidates as CSV
+  --gpu 0       search on the CPU even if there is a GPU
   --null 1      control run: shuffled images, everything found is false
 
 vaquita fetch NIGHT FIELD CCD QUADRANT BAND DIR
@@ -147,6 +148,7 @@ fn search(mut it: impl Iterator<Item = String>) {
             "--vy" => o.vy = range(&k, &v),
             "--step" => o.step = parse(&k, &v),
             "--min-lh" => o.min_lh = parse(&k, &v),
+            "--gpu" => o.gpu = parse::<u8>(&k, &v) != 0,
             "--null" => o.null = parse::<u8>(&k, &v) != 0,
             "--out" => out = Some(v),
             "--area" => {

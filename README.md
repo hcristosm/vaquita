@@ -10,7 +10,7 @@ VAQUITA looks for asteroids too faint to be seen in any single image. It tests m
 
 It reports **candidates for review, never discoveries**, and it does not send anything to the Minor Planet Center.
 
-> Early development. It runs on the CPU and reads ZTF difference images. GPU support is planned.
+> Early development. It reads ZTF difference images and searches on the GPU, of any vendor, or on the CPU.
 
 ## Does it work?
 
@@ -47,7 +47,7 @@ The program is `target/release/vaquita`. Linux and Windows are tested automatica
 ```
 vaquita synth                                         # self-test on synthetic images
 vaquita fetch 2018-07-13 283 6 1 zr data              # about 1 GB from IRSA
-vaquita search data --min-lh 5.5 --out found.csv      # about 11 min on an 8-thread laptop
+vaquita search data --min-lh 5.5 --out found.csv      # about 11 min on the CPU of an 8-thread laptop
 vaquita search data --min-lh 5.5 --null 1 --out control.csv
 vaquita match data found.csv control.csv              # compare with SkyBoT
 vaquita view data found.csv                           # look at the candidates
@@ -58,6 +58,8 @@ vaquita view data found.csv                           # look at the candidates
 *The validation sequence in the viewer, with the known asteroids shown. Data: ZTF.*
 
 `vaquita view` opens a window with the image, the position in the sky and the candidates with LH of 10 or more. For each one it shows a single exposure next to the growing sum, and the three parts of the sequence. Your verdicts are saved next to the CSV file. If the file does not exist yet, you can run the search in the window and watch it advance. The window is in English or Portuguese, with a button to switch. On machines without a screen, build with `--no-default-features`. The window needs a graphics driver with OpenGL 2.0 or later; the other commands do not.
+
+The search uses the GPU when there is one (Vulkan, DirectX 12 or Metal) and the CPU otherwise. The GPU only chooses the best trajectory of each pixel; the final numbers always come from the CPU. `--gpu 0` turns it off, and the variable `VAQUITA_GPU` picks one by part of its name.
 
 `vaquita --help` lists the options. The default velocity range suits main-belt asteroids in that field; other fields need their own `--vx` and `--vy`.
 

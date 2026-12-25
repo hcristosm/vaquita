@@ -10,8 +10,11 @@ publish = false
 [dependencies]
 eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "accesskit"], optional = true }
 sha2 = "0.11.3"
+wgpu = { version = "30.0.2", default-features = false, features = ["std", "parking_lot", "wgsl", "vulkan", "dx12", "metal"], optional = true }
 
 [features]
-default = ["gui"]
+default = ["gui", "gpu"]
+# Search on the GPU, when there is one.
+gpu = ["dep:wgpu"]
 # The viewer. Build with --no-default-features on machines without a screen.
 gui = ["dep:eframe"]

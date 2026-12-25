@@ -10,7 +10,7 @@ O VAQUITA procura asteroides fracos demais para aparecer em uma única imagem. E
 
 O programa entrega **candidatos para revisão, nunca descobertas**, e não envia nada ao Minor Planet Center.
 
-> Em desenvolvimento inicial. Roda na CPU e lê imagens de diferença do ZTF. Suporte a GPU está planejado.
+> Em desenvolvimento inicial. Lê imagens de diferença do ZTF e faz a busca na GPU, de qualquer marca, ou na CPU.
 
 ## Funciona?
 
@@ -47,7 +47,7 @@ O programa fica em `target/release/vaquita`. Linux e Windows são testados autom
 ```
 vaquita synth                                         # autoteste com imagens sintéticas
 vaquita fetch 2018-07-13 283 6 1 zr data              # cerca de 1 GB do IRSA
-vaquita search data --min-lh 5.5 --out found.csv      # cerca de 11 min em um notebook de 8 threads
+vaquita search data --min-lh 5.5 --out found.csv      # cerca de 11 min na CPU de um notebook de 8 threads
 vaquita search data --min-lh 5.5 --null 1 --out control.csv
 vaquita match data found.csv control.csv              # compara com o SkyBoT
 vaquita view data found.csv                           # abre os candidatos na janela
@@ -58,6 +58,8 @@ vaquita view data found.csv                           # abre os candidatos na ja
 *A sequência de validação na janela, com os asteroides conhecidos à mostra. Dados: ZTF.*
 
 `vaquita view` abre uma janela com a imagem, a posição no céu e os candidatos com LH de 10 ou mais. Para cada um, mostra uma pose isolada ao lado da soma que cresce, e as três partes da sequência. Seus pareceres ficam salvos ao lado do arquivo CSV. Se o arquivo ainda não existir, dá para fazer a busca na própria janela e acompanhar o avanço. A janela funciona em português ou inglês, com um botão para trocar. Em máquinas sem tela, compile com `--no-default-features`. A janela precisa de um driver de vídeo com OpenGL 2.0 ou mais novo; os outros comandos não.
+
+A busca usa a GPU quando há uma (Vulkan, DirectX 12 ou Metal) e a CPU nos outros casos. A GPU só escolhe a melhor trajetória de cada pixel; os números finais vêm sempre da CPU. `--gpu 0` desliga a GPU, e a variável `VAQUITA_GPU` escolhe uma por parte do nome.
 
 `vaquita --help` lista as opções. A faixa de velocidade padrão serve para o cinturão principal naquele campo; outros campos precisam de `--vx` e `--vy` próprios.
 

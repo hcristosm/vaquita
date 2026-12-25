@@ -59,21 +59,28 @@ impl Stack {
                 });
             }
         });
-        for (i, &(dx, dy)) in shifts.iter().enumerate() {
-            for y in 0..h {
-                for x in 0..w {
-                    let j = (y * w + x) as usize;
-                    let (rx, ry) = (x - dx, y - dy);
-                    let inside = rx >= 0 && ry >= 0 && rx < w && ry < h;
-                    let (m, s) =
-                        if inside { map[(ry * w + rx) as usize] } else { (0.0, f32::INFINITY) };
-                    let phi = self.phi[i][j];
-                    // An infinite scatter leaves psi = phi = 0: no data.
-                    self.psi[i][j] = (self.psi[i][j] - m * phi.sqrt()) / (s * s);
-                    self.phi[i][j] = phi / (s * s);
-                }
+        let map = &map;
+        let clean = |psi: &mut [f32], phi: &mut [f32], (dx, dy): (isize, isize)| {
+            for (j, (psi, phi)) in psi.iter_mut().zip(phi).enumerate() {
+                let (rx, ry) = (j as isize % w - dx, j as isize / w - dy);
+                let inside = rx >= 0 && ry >= 0 && rx < w && ry < h;
+                let (m, s) =
+                    if inside { map[(ry * w + rx) as usize] } else { (0.0, f32::INFINITY) };
+                // An infinite scatter leaves psi = phi = 0: no data.
+                *psi = (*psi - m * phi.sqrt()) / (s * s);
+                *phi /= s * s;
             }
-        }
+        };
+        let n = shifts.len().div_ceil(threads());
+        let parts = self.psi.chunks_mut(n).zip(self.phi.chunks_mut(n)).zip(shifts.chunks(n));
+        std::thread::scope(|s| {
+            for ((psi, phi), shifts) in parts {
+                s.spawn(move || {
+                    let images = psi.iter_mut().zip(phi).zip(shifts);
+                    images.for_each(|((a, b), &d)| clean(a, b, d));
+                });
+            }
+        });
     }
 }
 

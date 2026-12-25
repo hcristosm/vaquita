@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::{env, fs, process::Command};
 
 /// Crates published without their license file; the text is in `licenses/`.
-const MISSING: [(&str, &str); 8] = [
+const MISSING: [(&str, &str); 9] = [
     ("accesskit", "accesskit"),
     ("ecolor", "egui"),
     ("eframe", "egui"),
@@ -17,6 +17,7 @@ const MISSING: [(&str, &str); 8] = [
     ("epaint", "egui"),
     ("epaint_default_fonts", "egui"),
     ("profiling", "profiling"),
+    ("spirv", "spirv"),
 ];
 
 fn collect(dir: &Path, out: &mut Vec<PathBuf>) {

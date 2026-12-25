@@ -7,6 +7,8 @@
 
 pub mod fetch;
 pub mod fits;
+#[cfg(feature = "gpu")]
+pub mod gpu;
 pub mod known;
 pub mod prep;
 pub mod survey;
