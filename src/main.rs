@@ -1,4 +1,6 @@
 use std::{process::exit, time::Instant};
+use vaquita::fetch::Quadrant;
+use vaquita::known::{Known, Track, skybot};
 use vaquita::survey::{Options, Sequence};
 use vaquita::synth::{Object, Rng, sequence};
 use vaquita::{Candidate, Psf, Stack, velocity_grid};
@@ -13,6 +15,12 @@ vaquita search DIR [options]   search a sequence of ZTF difference images
   --area X0,Y0,X1,Y1   part of the image  (all)
   --out FILE    save candidates as CSV
   --null 1      control run: shuffled images, everything found is false
+
+vaquita fetch NIGHT FIELD CCD QUADRANT BAND DIR
+                               download a ZTF sequence, e.g. 2018-07-13 283 6 1 zr data
+
+vaquita match DIR CANDIDATES.csv [CONTROL.csv]
+                               compare candidates with known asteroids (SkyBoT)
 
 vaquita synth [options]        search synthetic images and measure how well it works
 
@@ -103,6 +111,8 @@ fn main() {
     let mut it = std::env::args().skip(1);
     match it.next().as_deref() {
         Some("search") => search(it),
+        Some("fetch") => done(fetch(&it.collect::<Vec<_>>())),
+        Some("match") => done(compare(&it.collect::<Vec<_>>())),
         Some("synth") => synth(args(it)),
         Some("-h" | "--help") => println!("{USAGE}"),
         _ => fail("expected a command"),
@@ -141,10 +151,156 @@ fn search(mut it: impl Iterator<Item = String>) {
     if !ordered(o.vx) || !ordered(o.vy) || !positive {
         fail("--step and --min-lh must be positive, ranges must be increasing");
     }
-    if let Err(e) = report(dir.as_ref(), &o, out.as_deref()) {
+    done(report(dir.as_ref(), &o, out.as_deref()));
+}
+
+fn done(r: Result<(), String>) {
+    if let Err(e) = r {
         eprintln!("error: {e}");
         exit(1)
     }
+}
+
+fn fetch(a: &[String]) -> Result<(), String> {
+    let [night, field, ccd, quadrant, band, dir] = a else { fail("fetch needs six arguments") };
+    let q = Quadrant {
+        night,
+        field: parse("FIELD", field),
+        ccd: parse("CCD", ccd),
+        quadrant: parse("QUADRANT", quadrant),
+        band,
+    };
+    vaquita::fetch::ztf(&q, dir.as_ref(), |n, of| eprintln!("{n} of {of}"))
+}
+
+struct Row {
+    track: Track,
+    mag: f64,
+    lh: f64,
+    consistent: bool,
+    at: String,
+}
+
+fn rows(path: &str) -> Result<Vec<Row>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let mut lines = text.lines();
+    let head: Vec<&str> = lines.next().unwrap_or("").split(',').collect();
+    let mut out = Vec::new();
+    for l in lines {
+        let f: Vec<&str> = l.split(',').collect();
+        let text = |name: &str| {
+            let i = head.iter().position(|h| *h == name);
+            i.and_then(|i| f.get(i)).copied().ok_or(format!("{path}: missing column {name}"))
+        };
+        let num = |name: &str| text(name)?.parse::<f64>().map_err(|e| format!("{path}: {e}"));
+        out.push(Row {
+            track: Track {
+                ra: num("ra")?,
+                dec: num("dec")?,
+                rate: (num("rate_ra")?, num("rate_dec")?),
+            },
+            mag: num("mag")?,
+            lh: num("lh")?,
+            consistent: text("consistent")? == "true",
+            at: format!("({}, {})", text("x")?, text("y")?),
+        });
+    }
+    Ok(out)
+}
+
+/// A match stays within this many arcsec, plus the ephemeris uncertainty, during
+/// the whole sequence.
+const MATCH: f64 = 3.0;
+/// Known objects with a worse ephemeris (arcsec) would match almost anything;
+/// they are only suggested, when the motion agrees too.
+const VAGUE: f64 = 10.0;
+
+fn compare(a: &[String]) -> Result<(), String> {
+    let (dir, file, control) = match a {
+        [d, f] => (d, f, None),
+        [d, f, c] => (d, f, Some(c)),
+        _ => fail("match needs a folder and a CSV file"),
+    };
+    let dir = std::path::Path::new(dir);
+    let seq = Sequence::open(dir)?;
+    let half = seq.half_span();
+    let (ra, dec) = seq.centre();
+    let all = skybot(ra, dec, seq.epoch(), 1.2, &dir.join("skybot_all.txt"))?;
+    let cover = seq.coverage(&all.iter().map(|k| k.track).collect::<Vec<_>>())?;
+    let found = rows(file)?;
+    let score = |r: &Row, k: &Known| r.track.separation(&k.track, half);
+
+    // Best candidate of each known object, consistent ones first.
+    let sure: Vec<(&Known, f64, Option<&Row>)> = all
+        .iter()
+        .zip(cover)
+        .filter_map(|(k, c)| Some((k, c?)))
+        .filter(|(k, _)| k.error <= VAGUE)
+        .map(|(k, c)| {
+            let near = found.iter().filter(|r| score(r, k) <= MATCH + k.error);
+            (
+                k,
+                c,
+                near.max_by(|a, b| {
+                    (a.consistent, a.lh).partial_cmp(&(b.consistent, b.lh)).unwrap()
+                }),
+            )
+        })
+        .collect();
+    println!("known asteroids   V mag   in frame   with data   found   consistent");
+    for (lo, hi) in [(0, 20), (20, 21), (21, 22), (22, 23), (23, 99)] {
+        let bin: Vec<_> =
+            sure.iter().filter(|s| (lo as f64..hi as f64).contains(&s.0.mag)).collect();
+        let data: Vec<_> = bin.iter().filter(|s| s.1 > 0.7).collect();
+        let hit = data.iter().filter(|s| s.2.is_some()).count();
+        let good = data.iter().filter(|s| s.2.is_some_and(|r| r.consistent)).count();
+        println!("{lo:>19}-{hi:<2} {:>11} {:>11} {hit:>7} {good:>12}", bin.len(), data.len());
+    }
+    for (k, c, _) in sure.iter().filter(|s| s.1 > 0.7 && s.0.mag < 23.0) {
+        let hit = sure.iter().any(|s| std::ptr::eq(s.0, *k) && s.2.is_some_and(|r| r.consistent));
+        if !hit {
+            println!("missed: {} V {} coverage {:.0}%", k.name, k.mag, 100.0 * c);
+        }
+    }
+
+    let good: Vec<&Row> = found.iter().filter(|r| r.consistent).collect();
+    let named = |r: &Row| all.iter().any(|k| k.error <= VAGUE && score(r, k) <= MATCH + k.error);
+    let unknown: Vec<&&Row> = good.iter().filter(|r| !named(r)).collect();
+    // Shuffling leaves light of bright objects along their own tracks.
+    let bright: Vec<&&Row> = good.iter().filter(|r| r.lh >= 50.0).collect();
+    let control = control.map(|c| rows(c)).transpose()?;
+    let false_: Option<Vec<&Row>> = control.as_ref().map(|c| {
+        let clean = |r: &&Row| bright.iter().all(|b| b.track.passes(&r.track, half) > 10.0);
+        c.iter().filter(|r| r.consistent).filter(clean).collect()
+    });
+    println!("\nconsistent candidates   known   not identified   control (false)");
+    for t in [5.5, 6.0, 6.5, 7.0, 8.0, 10.0, 15.0] {
+        let u = unknown.iter().filter(|r| r.lh >= t).count();
+        let k = good.iter().filter(|r| r.lh >= t).count() - u;
+        let f = false_.as_ref().map(|f| f.iter().filter(|r| r.lh >= t).count().to_string());
+        println!("LH >= {t:<16} {k:>6} {u:>16} {:>17}", f.unwrap_or("-".into()));
+    }
+    println!("\nnot identified, best first:");
+    for r in unknown.iter().take(30) {
+        let maybe = all.iter().filter(|k| {
+            let (a, b) = (r.track.rate, k.track.rate);
+            k.error > VAGUE && score(r, k) <= k.error && (a.0 - b.0).hypot(a.1 - b.1) < 1.5
+        });
+        let maybe: Vec<&str> = maybe.map(|k| k.name.as_str()).collect();
+        let t = r.track;
+        println!(
+            "{:<13} RA {:.5} Dec {:.5}  {:+.2} {:+.2} arcsec/h  mag {:.2}  LH {:.1}  {}",
+            r.at,
+            t.ra,
+            t.dec,
+            t.rate.0,
+            t.rate.1,
+            r.mag,
+            r.lh,
+            if maybe.is_empty() { String::new() } else { format!("maybe {}", maybe.join(", ")) }
+        );
+    }
+    Ok(())
 }
 
 fn report(dir: &std::path::Path, o: &Options, out: Option<&str>) -> Result<(), String> {

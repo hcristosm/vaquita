@@ -1,0 +1,64 @@
+# VAQUITA
+
+**Vendor-Agnostic QUick Image Tracker for Asteroids.** [Read in English](README.md)
+
+O VAQUITA procura asteroides fracos demais para aparecer em uma única imagem. Ele testa muitas trajetórias possíveis, desloca uma sequência de imagens ao longo de cada uma e soma tudo. O que se perdia no ruído de cada pose aparece na soma. A técnica se chama shift-and-stack, ou synthetic tracking.
+
+O programa entrega **candidatos para revisão, nunca descobertas**, e não envia nada ao Minor Planet Center.
+
+> Em desenvolvimento inicial. Roda na CPU e lê imagens de diferença do ZTF. Suporte a GPU e interface gráfica estão planejados.
+
+## Funciona?
+
+Teste em uma sequência real: 133 poses de 30 s do ZTF, de 13/07/2018 (campo 283, CCD 6, quadrante 1). Uma pose sozinha chega a cerca de magnitude 20,4. Asteroides conhecidos com boa órbita e em pixels utilizáveis:
+
+| Magnitude V | Conhecidos | Reencontrados nos três terços da sequência |
+|---|---|---|
+| até 20 | 14 | 12, mais o 2018 NE4 em uma busca à parte, para movimento rápido |
+| 20 a 21 | 8 | 8 |
+| 21 a 22 | 22 | 21 |
+| 22 a 23 | 6 | 5 |
+| acima de 23 | 3 | 0 |
+
+Com LH de 10 ou mais, outros 25 candidatos não correspondem a nenhum asteroide conhecido com boa órbita. Um controle com as imagens embaralhadas no tempo deu 4 falsos no mesmo nível, depois de retirada a luz que objetos muito brilhantes deixam para trás. Esses candidatos não foram verificados no Minor Planet Center.
+
+Para os mesmos dados de entrada, a busca dá a mesma verossimilhança que o [KBMOD](https://github.com/dirac-institute/kbmod), pixel a pixel (`tools/compare_kbmod.py`).
+
+## Instalação
+
+É preciso ter o [Rust](https://rustup.rs) e, para baixar dados, o `curl` (já presente no Linux, no macOS e no Windows 10 ou posterior).
+
+```
+git clone https://github.com/hcristosm/vaquita
+cd vaquita
+cargo build --release
+```
+
+O programa fica em `target/release/vaquita`. Linux e Windows são testados automaticamente.
+
+## Uso
+
+```
+vaquita synth                                         # autoteste com imagens sintéticas
+vaquita fetch 2018-07-13 283 6 1 zr data              # cerca de 1 GB do IRSA
+vaquita search data --min-lh 5.5 --out found.csv      # cerca de 17 min em um notebook de 8 threads
+vaquita search data --min-lh 5.5 --null 1 --out control.csv
+vaquita match data found.csv control.csv              # compara com o SkyBoT
+```
+
+`vaquita --help` lista as opções. A faixa de velocidade padrão serve para o cinturão principal naquele campo; outros campos precisam de `--vx` e `--vy` próprios.
+
+## Como funciona
+
+1. Lê as imagens de diferença e estima o ruído.
+2. Correlaciona cada uma com sua PSF para obter as imagens psi e phi de Whidden et al. (2019).
+3. Em cada posição do céu, retira o que fica constante na sequência e dá menos peso a estrelas mal subtraídas.
+4. Soma psi e phi ao longo de cada trajetória. O deslocamento entre as poses faz parte da trajetória, então as imagens nunca são reamostradas.
+5. Junta as trajetórias que tocam o mesmo objeto.
+6. Mede cada candidato de novo em três partes da sequência que não compartilham imagens. Um objeto real precisa aparecer nas três, onde foi previsto e com o mesmo brilho.
+
+## Créditos e licença
+
+Escrito por Mateus Hcristos Leptokarydis. As fontes estão em [REFERENCES.md](REFERENCES.md); para citar o VAQUITA, veja [CITATION.cff](CITATION.cff).
+
+Licença [GNU AGPL v3 ou posterior](LICENSE).

@@ -5,7 +5,9 @@
 //! correlated with PSF^2. Along a trajectory, LH = sum(psi)/sqrt(sum(phi)) is
 //! the detection significance and sum(psi)/sum(phi) is the flux.
 
+pub mod fetch;
 pub mod fits;
+pub mod known;
 pub mod prep;
 pub mod survey;
 pub mod synth;

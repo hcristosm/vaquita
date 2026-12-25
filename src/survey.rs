@@ -1,5 +1,6 @@
 //! Searches a folder with a sequence of ZTF difference images and their PSFs.
 
+use crate::known::Track;
 use crate::synth::Rng;
 use crate::{Candidate, Part, Psf, Stack, fits, prep, psi_phi, threads, velocity_grid, wcs::Wcs};
 use std::path::{Path, PathBuf};
@@ -127,6 +128,42 @@ impl Sequence {
 
     pub fn is_empty(&self) -> bool {
         self.exposures.is_empty()
+    }
+
+    /// Half the length of the sequence, hours.
+    pub fn half_span(&self) -> f64 {
+        let t = self.times();
+        (t[t.len() - 1] - t[0]) * 12.0
+    }
+
+    /// Sky position of the centre of the reference frame.
+    pub fn centre(&self) -> (f64, f64) {
+        self.reference().wcs.to_sky(self.w as f64 / 2.0, self.h as f64 / 2.0)
+    }
+
+    /// For each track that starts inside the reference frame, the share of its
+    /// path that falls on pixels with data; None for the others.
+    pub fn coverage(&self, tracks: &[Track]) -> Result<Vec<Option<f64>>, String> {
+        let e = self.reference();
+        let image = fits::read(&e.path)?;
+        let half = self.half_span();
+        let pixel = |t: &Track, hours: f64| {
+            let dec = t.dec + t.rate.1 * hours / 3600.0;
+            let ra = t.ra + t.rate.0 * hours / 3600.0 / t.dec.to_radians().cos();
+            let (x, y) = e.wcs.to_pixel(ra, dec);
+            let inside = x > -0.5 && y > -0.5 && x < self.w as f64 - 0.5 && y < self.h as f64 - 0.5;
+            inside.then(|| y.round() as usize * self.w + x.round() as usize)
+        };
+        let steps = 40;
+        Ok(tracks
+            .iter()
+            .map(|t| {
+                pixel(t, 0.0)?;
+                let at = |i| pixel(t, half * (2.0 * i as f64 / steps as f64 - 1.0));
+                let good = |i: &i32| at(*i).is_some_and(|k| image.data[k].is_finite());
+                Some((0..=steps).filter(good).count() as f64 / (steps + 1) as f64)
+            })
+            .collect())
     }
 
     fn times(&self) -> Vec<f64> {

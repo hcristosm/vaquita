@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use VAQUITA, please cite it as below."
+type: software
+title: "VAQUITA: Vendor-Agnostic QUick Image Tracker for Asteroids"
+abstract: "Shift-and-stack search for faint asteroids in sequences of public astronomical images."
+authors:
+  - family-names: "Leptokarydis"
+    given-names: "Mateus Hcristos"
+    orcid: "https://orcid.org/0009-0000-5877-5763"
+version: 0.1.0
+license: AGPL-3.0-or-later
+repository-code: "https://github.com/hcristosm/vaquita"
+keywords:
+  - astronomy
+  - asteroids
+  - shift-and-stack
+  - synthetic tracking
