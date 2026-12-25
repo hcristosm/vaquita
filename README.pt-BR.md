@@ -4,6 +4,10 @@
 
 O VAQUITA procura asteroides fracos demais para aparecer em uma única imagem. Ele testa muitas trajetórias possíveis, desloca uma sequência de imagens ao longo de cada uma e soma tudo. O que se perdia no ruído de cada pose aparece na soma. A técnica se chama shift-and-stack, ou synthetic tracking.
 
+![À esquerda, uma pose isolada, sem nada que se destaque do ruído no centro; à direita, 133 poses somadas ao longo do movimento do asteroide, que aparece como um ponto nítido](docs/sum.png)
+
+*2015 XW142, magnitude 21,7: uma pose de 30 s e 133 delas somadas ao longo do movimento. Dados: ZTF.*
+
 O programa entrega **candidatos para revisão, nunca descobertas**, e não envia nada ao Minor Planet Center.
 
 > Em desenvolvimento inicial. Roda na CPU e lê imagens de diferença do ZTF. Suporte a GPU está planejado.
@@ -49,7 +53,11 @@ vaquita match data found.csv control.csv              # compara com o SkyBoT
 vaquita view data found.csv                           # abre os candidatos na janela
 ```
 
-`vaquita view` abre uma janela com a imagem, a posição no céu e os candidatos com LH de 10 ou mais. Para cada um, mostra uma pose isolada ao lado da soma que cresce, e as três partes da sequência. Seus pareceres ficam salvos ao lado do arquivo CSV. Se o arquivo ainda não existir, dá para fazer a busca na própria janela e acompanhar o avanço. Em máquinas sem tela, compile com `--no-default-features`.
+![A janela: mapa do céu e lista de candidatos, imagem do campo com os asteroides marcados e recortes do selecionado](docs/viewer.pt-BR.jpg)
+
+*A sequência de validação na janela, com os asteroides conhecidos à mostra. Dados: ZTF.*
+
+`vaquita view` abre uma janela com a imagem, a posição no céu e os candidatos com LH de 10 ou mais. Para cada um, mostra uma pose isolada ao lado da soma que cresce, e as três partes da sequência. Seus pareceres ficam salvos ao lado do arquivo CSV. Se o arquivo ainda não existir, dá para fazer a busca na própria janela e acompanhar o avanço. A janela funciona em português ou inglês, com um botão para trocar. Em máquinas sem tela, compile com `--no-default-features`. A janela precisa de um driver de vídeo com OpenGL 2.0 ou mais novo; os outros comandos não.
 
 `vaquita --help` lista as opções. A faixa de velocidade padrão serve para o cinturão principal naquele campo; outros campos precisam de `--vx` e `--vy` próprios.
 

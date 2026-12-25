@@ -43,7 +43,7 @@ jobs:
           mkdir -p "dist/$name"
           cargo run --release --locked --example licenses -- "$TARGET" > "dist/$name/THIRD_PARTY_TEXTS.txt"
           cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "dist/$name/"
-          cp LICENSE README.md README.pt-BR.md REFERENCES.md THIRD_PARTY_LICENSES.md CITATION.cff "dist/$name/"
+          cp -r docs LICENSE README.md README.pt-BR.md REFERENCES.md THIRD_PARTY_LICENSES.md CITATION.cff "dist/$name/"
           cd dist
           if [ "$RUNNER_OS" = Windows ]; then
             cp ../target/release/vaquita.exe "$name/"

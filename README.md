@@ -4,6 +4,10 @@
 
 VAQUITA looks for asteroids too faint to be seen in any single image. It tests many possible trajectories, shifts a sequence of images along each one and adds them up. Something that was lost in the noise of every exposure shows up in the sum. The technique is known as shift-and-stack or synthetic tracking.
 
+![One exposure on the left, with nothing that stands out from the noise at the centre; on the right, 133 exposures added along the motion of the asteroid, which shows up as a clear dot](docs/sum.png)
+
+*2015 XW142, magnitude 21.7: one 30 s exposure, and 133 of them added along its motion. Data: ZTF.*
+
 It reports **candidates for review, never discoveries**, and it does not send anything to the Minor Planet Center.
 
 > Early development. It runs on the CPU and reads ZTF difference images. GPU support is planned.
@@ -49,7 +53,11 @@ vaquita match data found.csv control.csv              # compare with SkyBoT
 vaquita view data found.csv                           # look at the candidates
 ```
 
-`vaquita view` opens a window with the image, the position in the sky and the candidates with LH of 10 or more. For each one it shows a single exposure next to the growing sum, and the three parts of the sequence. Your verdicts are saved next to the CSV file. If the file does not exist yet, you can run the search in the window and watch it advance. On machines without a screen, build with `--no-default-features`.
+![The viewer: map of the sky and list of candidates, image of the field with the asteroids marked, and cutouts of the selected one](docs/viewer.jpg)
+
+*The validation sequence in the viewer, with the known asteroids shown. Data: ZTF.*
+
+`vaquita view` opens a window with the image, the position in the sky and the candidates with LH of 10 or more. For each one it shows a single exposure next to the growing sum, and the three parts of the sequence. Your verdicts are saved next to the CSV file. If the file does not exist yet, you can run the search in the window and watch it advance. The window is in English or Portuguese, with a button to switch. On machines without a screen, build with `--no-default-features`. The window needs a graphics driver with OpenGL 2.0 or later; the other commands do not.
 
 `vaquita --help` lists the options. The default velocity range suits main-belt asteroids in that field; other fields need their own `--vx` and `--vy`.
 
